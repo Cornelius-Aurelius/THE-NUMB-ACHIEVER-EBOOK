@@ -928,6 +928,8 @@
 
   <script>
     (function () {
+      'use strict';
+
       const root = document.documentElement;
       const body = document.body;
       const progressBar = document.getElementById('progressBar');
@@ -936,40 +938,148 @@
       const chapterJump = document.getElementById('chapterJump');
       const notes = document.getElementById('readerNotes');
       const storageKey = 'numb-achiever-notes';
+      const emailKey = 'numb-achiever-notes-email';
       const fontKey = 'numb-achiever-font-size';
       const themeKey = 'numb-achiever-theme';
       const defaultSize = 1.08;
       const minSize = 0.94;
       const maxSize = 1.34;
-      let readerSize = Number(localStorage.getItem(fontKey)) || defaultSize;
+
+      const safeStorage = {
+        get(key, fallback = '') {
+          try {
+            const value = window.localStorage.getItem(key);
+            return value === null ? fallback : value;
+          } catch (error) {
+            return fallback;
+          }
+        },
+        set(key, value) {
+          try {
+            window.localStorage.setItem(key, value);
+            return true;
+          } catch (error) {
+            return false;
+          }
+        },
+        remove(key) {
+          try {
+            window.localStorage.removeItem(key);
+            return true;
+          } catch (error) {
+            return false;
+          }
+        }
+      };
+
+      let readerSize = Number(safeStorage.get(fontKey, String(defaultSize))) || defaultSize;
 
       function showToast(message) {
+        if (!toast) return;
         toast.textContent = message;
         toast.classList.add('show');
         window.clearTimeout(showToast.timer);
-        showToast.timer = window.setTimeout(() => toast.classList.remove('show'), 1800);
+        showToast.timer = window.setTimeout(function () {
+          toast.classList.remove('show');
+        }, 1800);
       }
 
       function setReaderSize(size) {
         readerSize = Math.min(maxSize, Math.max(minSize, Number(size.toFixed(2))));
         root.style.setProperty('--reader-size', readerSize + 'rem');
-        localStorage.setItem(fontKey, String(readerSize));
+        safeStorage.set(fontKey, String(readerSize));
+      }
+
+      function setTheme(theme) {
+        const allowedThemes = ['dark', 'soft', 'light'];
+        const selectedTheme = allowedThemes.includes(theme) ? theme : 'dark';
+        body.setAttribute('data-theme', selectedTheme);
+        safeStorage.set(themeKey, selectedTheme);
+        document.querySelectorAll('[data-theme-btn]').forEach(function (btn) {
+          btn.classList.toggle('active', btn.dataset.themeBtn === selectedTheme);
+          btn.setAttribute('aria-pressed', String(btn.dataset.themeBtn === selectedTheme));
+        });
+      }
+
+      function downloadTextFile(filename, text) {
+        const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
+        window.setTimeout(function () {
+          URL.revokeObjectURL(url);
+          link.remove();
+        }, 0);
+      }
+
+      function buildNotesText() {
+        const noteText = notes ? notes.value.trim() : '';
+        const dateStamp = new Date().toLocaleString('en-GB', {
+          year: 'numeric',
+          month: 'long',
+          day: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit'
+        });
+        return [
+          'The Numb Achiever — Private Reading Notes',
+          'Cornelius Aurelius',
+          'Saved: ' + dateStamp,
+          'Ebook: ' + window.location.href,
+          '',
+          noteText || 'No notes written yet.'
+        ].join('\n');
+      }
+
+      async function copyText(text, message) {
+        try {
+          if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(text);
+          } else {
+            throw new Error('Clipboard API unavailable');
+          }
+          showToast(message || 'Copied');
+        } catch (error) {
+          const temp = document.createElement('textarea');
+          temp.value = text;
+          temp.setAttribute('readonly', '');
+          temp.style.position = 'fixed';
+          temp.style.left = '-9999px';
+          document.body.appendChild(temp);
+          temp.select();
+          try {
+            document.execCommand('copy');
+            showToast(message || 'Copied');
+          } catch (copyError) {
+            showToast('Copy unavailable');
+          }
+          temp.remove();
+        }
       }
 
       setReaderSize(readerSize);
-      document.getElementById('increaseText').addEventListener('click', () => setReaderSize(readerSize + 0.05));
-      document.getElementById('decreaseText').addEventListener('click', () => setReaderSize(readerSize - 0.05));
-      document.getElementById('resetText').addEventListener('click', () => { setReaderSize(defaultSize); showToast('Reading size reset'); });
+      setTheme(safeStorage.get(themeKey, 'dark'));
 
-      function setTheme(theme) {
-        body.setAttribute('data-theme', theme);
-        localStorage.setItem(themeKey, theme);
-        document.querySelectorAll('[data-theme-btn]').forEach(btn => btn.classList.toggle('active', btn.dataset.themeBtn === theme));
-      }
-      setTheme(localStorage.getItem(themeKey) || 'dark');
-      document.querySelectorAll('[data-theme-btn]').forEach(btn => btn.addEventListener('click', () => setTheme(btn.dataset.themeBtn)));
+      const increaseText = document.getElementById('increaseText');
+      const decreaseText = document.getElementById('decreaseText');
+      const resetText = document.getElementById('resetText');
+      if (increaseText) increaseText.addEventListener('click', function () { setReaderSize(readerSize + 0.05); showToast('Text enlarged'); });
+      if (decreaseText) decreaseText.addEventListener('click', function () { setReaderSize(readerSize - 0.05); showToast('Text reduced'); });
+      if (resetText) resetText.addEventListener('click', function () { setReaderSize(defaultSize); showToast('Reading size reset'); });
 
-      window.addEventListener('scroll', () => {
+      document.querySelectorAll('[data-theme-btn]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          setTheme(btn.dataset.themeBtn);
+          showToast('Reading theme changed');
+        });
+      });
+
+      window.addEventListener('scroll', function () {
+        if (!progressBar) return;
         const scrollTop = window.scrollY || document.documentElement.scrollTop;
         const docHeight = document.documentElement.scrollHeight - window.innerHeight;
         const percent = docHeight > 0 ? (scrollTop / docHeight) * 100 : 0;
@@ -978,105 +1088,122 @@
 
       const tocLinks = Array.from(document.querySelectorAll('[data-chapter-link]'));
       const chapters = Array.from(document.querySelectorAll('.chapter'));
-      const observer = new IntersectionObserver((entries) => {
-        entries.forEach(entry => {
-          if (entry.isIntersecting) {
-            const id = entry.target.id;
-            tocLinks.forEach(link => link.classList.toggle('active', link.dataset.chapterLink === id));
-          }
-        });
-      }, { rootMargin: '-35% 0px -55% 0px', threshold: 0.01 });
-      chapters.forEach(chapter => observer.observe(chapter));
+      if ('IntersectionObserver' in window && chapters.length) {
+        const observer = new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) {
+            if (entry.isIntersecting) {
+              const id = entry.target.id;
+              tocLinks.forEach(function (link) {
+                link.classList.toggle('active', link.dataset.chapterLink === id);
+              });
+            }
+          });
+        }, { rootMargin: '-35% 0px -55% 0px', threshold: 0.01 });
+        chapters.forEach(function (chapter) { observer.observe(chapter); });
+      }
 
       if (menuToggle) {
-        menuToggle.addEventListener('click', () => {
+        menuToggle.addEventListener('click', function () {
           const open = body.classList.toggle('menu-open');
           menuToggle.setAttribute('aria-expanded', String(open));
         });
-        document.querySelectorAll('.toc-list a').forEach(link => link.addEventListener('click', () => {
-          body.classList.remove('menu-open');
-          menuToggle.setAttribute('aria-expanded', 'false');
-        }));
+        document.querySelectorAll('.toc-list a').forEach(function (link) {
+          link.addEventListener('click', function () {
+            body.classList.remove('menu-open');
+            menuToggle.setAttribute('aria-expanded', 'false');
+          });
+        });
       }
 
       if (chapterJump) {
-        chapterJump.addEventListener('change', () => {
+        chapterJump.addEventListener('change', function () {
           const target = document.querySelector(chapterJump.value);
           if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
         });
       }
 
-      async function copyText(text, message) {
-        try {
-          await navigator.clipboard.writeText(text);
-          showToast(message || 'Copied');
-        } catch (err) {
-          const temp = document.createElement('textarea');
-          temp.value = text;
-          document.body.appendChild(temp);
-          temp.select();
-          document.execCommand('copy');
-          temp.remove();
-          showToast(message || 'Copied');
-        }
+      const sharePage = document.getElementById('sharePage');
+      if (sharePage) {
+        sharePage.addEventListener('click', async function () {
+          const shareData = {
+            title: 'The Numb Achiever',
+            text: 'Why You Feel Nothing—and How to Want Your Life Again — by Cornelius Aurelius',
+            url: window.location.href
+          };
+          if (navigator.share) {
+            try {
+              await navigator.share(shareData);
+              showToast('Share window opened');
+            } catch (error) {
+              if (error && error.name !== 'AbortError') copyText(window.location.href, 'Ebook link copied');
+            }
+          } else {
+            copyText(window.location.href, 'Ebook link copied');
+          }
+        });
       }
 
-      document.getElementById('sharePage').addEventListener('click', async () => {
-        const shareData = {
-          title: 'The Numb Achiever',
-          text: 'Why You Feel Nothing—and How to Want Your Life Again — by Cornelius Aurelius',
-          url: window.location.href
-        };
-        if (navigator.share) {
-          try { await navigator.share(shareData); } catch (err) {}
-        } else {
-          copyText(window.location.href, 'Ebook link copied');
-        }
-      });
-
-      document.querySelectorAll('.copy-quote').forEach(button => {
-        button.addEventListener('click', () => {
-          const caption = button.dataset.quote + '
-
-From The Numb Achiever by Cornelius Aurelius
-' + window.location.href;
+      document.querySelectorAll('.copy-quote').forEach(function (button) {
+        button.addEventListener('click', function () {
+          const caption = [
+            button.dataset.quote || '',
+            '',
+            'From The Numb Achiever by Cornelius Aurelius',
+            window.location.href
+          ].join('\n');
           copyText(caption, 'Caption copied');
         });
       });
 
-      notes.value = localStorage.getItem(storageKey) || '';
-      notes.addEventListener('input', () => localStorage.setItem(storageKey, notes.value));
-      document.getElementById('saveNotes').addEventListener('click', () => {
-        localStorage.setItem(storageKey, notes.value);
-        showToast('Notes saved');
-      });
-      document.getElementById('emailNotes').addEventListener('click', () => {
-        const subject = encodeURIComponent('My notes from The Numb Achiever');
-        const bodyText = encodeURIComponent((notes.value || 'My notes:') + '
+      if (notes) {
+        notes.value = safeStorage.get(storageKey, '');
+        notes.addEventListener('input', function () {
+          safeStorage.set(storageKey, notes.value);
+        });
+      }
 
-Ebook: ' + window.location.href);
-        window.location.href = 'mailto:?subject=' + subject + '&body=' + bodyText;
-      });
-      document.getElementById('downloadNotes').addEventListener('click', () => {
-        const blob = new Blob([notes.value || ''], { type: 'text/plain;charset=utf-8' });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = 'the-numb-achiever-notes.txt';
-        document.body.appendChild(a);
-        a.click();
-        URL.revokeObjectURL(a.href);
-        a.remove();
-        showToast('Notes downloaded');
-      });
-      document.getElementById('clearNotes').addEventListener('click', () => {
-        if (confirm('Clear your saved notes from this browser?')) {
-          notes.value = '';
-          localStorage.removeItem(storageKey);
-          showToast('Notes cleared');
-        }
-      });
+      const saveNotes = document.getElementById('saveNotes');
+      if (saveNotes) {
+        saveNotes.addEventListener('click', function () {
+          const saved = safeStorage.set(storageKey, notes ? notes.value : '');
+          showToast(saved ? 'Notes saved in this browser' : 'Notes saved for this session');
+        });
+      }
 
-      document.getElementById('year').textContent = new Date().getFullYear();
+      const emailNotes = document.getElementById('emailNotes');
+      if (emailNotes) {
+        emailNotes.addEventListener('click', function () {
+          const savedEmail = safeStorage.get(emailKey, '');
+          const destination = window.prompt('Email notes to which address? Leave blank to open your email app without a recipient.', savedEmail) || '';
+          if (destination.trim()) safeStorage.set(emailKey, destination.trim());
+          const subject = encodeURIComponent('My notes from The Numb Achiever');
+          const bodyText = encodeURIComponent(buildNotesText());
+          window.location.href = 'mailto:' + encodeURIComponent(destination.trim()) + '?subject=' + subject + '&body=' + bodyText;
+          showToast('Email draft opened');
+        });
+      }
+
+      const downloadNotes = document.getElementById('downloadNotes');
+      if (downloadNotes) {
+        downloadNotes.addEventListener('click', function () {
+          downloadTextFile('the-numb-achiever-notes.txt', buildNotesText());
+          showToast('Notes downloaded');
+        });
+      }
+
+      const clearNotes = document.getElementById('clearNotes');
+      if (clearNotes) {
+        clearNotes.addEventListener('click', function () {
+          if (window.confirm('Clear your saved notes from this browser?')) {
+            if (notes) notes.value = '';
+            safeStorage.remove(storageKey);
+            showToast('Notes cleared');
+          }
+        });
+      }
+
+      const year = document.getElementById('year');
+      if (year) year.textContent = new Date().getFullYear();
     })();
   </script>
 </body>
